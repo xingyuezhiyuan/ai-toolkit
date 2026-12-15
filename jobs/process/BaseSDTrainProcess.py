@@ -504,6 +504,13 @@ class BaseSDTrainProcess(BaseTrainProcess):
     def end_step_hook(self):
         pass
 
+    def drop_optimizer_state(self, params):
+        # params that start over: the optimizer rebuilds their state on the next step
+        if self.optimizer is None:
+            return
+        for param in params:
+            self.optimizer.state.pop(param, None)
+
     def save(self, step=None):
         if not self.accelerator.is_main_process:
             return
@@ -658,7 +665,8 @@ class BaseSDTrainProcess(BaseTrainProcess):
 
                 self.network.merge_in(merge_weight=self.train_config.merge_network_on_save_strength)
                 # reset weights to zero
-                self.network.reset_weights()
+                restarted = self.network.reset_weights()
+                self.drop_optimizer_state(restarted)
                 self.network.is_merged_in = False
                 
                 print_acc("Done merging network weights. Saving model...")
@@ -971,8 +979,11 @@ class BaseSDTrainProcess(BaseTrainProcess):
         # clamp so an all zero latent gets plain noise instead of nan
         latent_direction = float_latents / torch.linalg.vector_norm(float_latents, dim=group_dims, keepdim=True).clamp_min(1e-8)
         current_alignment = (noise.float() * latent_direction).sum(dim=group_dims, keepdim=True)
-        best_alignment = torch.randn(*current_alignment.shape, num_candidates, device=latents.device).amax(dim=-1)
-        correction = (best_alignment - current_alignment) * latent_direction
+        picked_alignment = torch.randn(*current_alignment.shape, abs(num_candidates), device=latents.device).amax(dim=-1)
+        # negative count keeps the worst aligned instead
+        if num_candidates < 0:
+            picked_alignment = -picked_alignment
+        correction = (picked_alignment - current_alignment) * latent_direction
         return noise + correction.to(dtype)
     
     def get_consistent_noise(self, latents, batch: 'DataLoaderBatchDTO', dtype=torch.float32):
@@ -1004,7 +1015,7 @@ class BaseSDTrainProcess(BaseTrainProcess):
         batch: 'DataLoaderBatchDTO' = None,
         timestep=None,
     ):
-        if self.train_config.optimal_noise_pairing_samples > 1:
+        if abs(self.train_config.optimal_noise_pairing_samples) > 1:
             noise = self.get_optimal_noise(latents, dtype=dtype)
         elif self.train_config.force_consistent_noise:
             if batch is None:
@@ -1343,14 +1354,11 @@ class BaseSDTrainProcess(BaseTrainProcess):
                 noise = noise * noise_multiplier
                 
                 if self.train_config.do_signal_correction_noise:
-                    batch_noise = latents.clone().to(noise.device, dtype=noise.dtype)
-                    scn_scale = torch.randn(
-                        batch_noise.shape[0], batch_noise.shape[1], 1, 1,
-                        device=batch_noise.device, 
-                        dtype=batch_noise.dtype
-                    ) * self.train_config.signal_correction_noise_scale
-                    batch_noise = batch_noise * scn_scale
-                    noise = noise + batch_noise 
+                    # inverted copy of the latent, tapered to zero at pure noise so the input never inverts
+                    scn_scale = self.train_config.signal_correction_noise_scale
+                    scn_t = (timesteps.to(noise.device, dtype=torch.float32) / 1000.0).view(-1, *([1] * (noise.dim() - 1)))
+                    scn_strength = scn_scale * (1.0 - scn_t) / (1.0 - scn_t + scn_scale * scn_t)
+                    noise = noise - latents.to(noise.device, dtype=noise.dtype) * scn_strength.to(noise.dtype)
                 
                 if self.train_config.do_batch_noise_correction:
                     if latents.shape[0] == 1:
@@ -2199,6 +2207,10 @@ class BaseSDTrainProcess(BaseTrainProcess):
                 except Exception as e:
                     print_acc(f"Failed to load optimizer state from {optimizer_state_file_path}")
                     print_acc(e)
+                if self.network is not None and self.train_config.merge_network_on_save \
+                        and self.get_latest_save_path(include_pretrained_lora=False) is not None:
+                    # the lora is a new one on the merged save: a saved state for it is another lora's
+                    self.drop_optimizer_state(self.network.restart_params())
 
             # update the optimizer LR from the params
             print_acc(f"Updating optimizer LR from params")
