@@ -870,6 +870,20 @@ export default function SimpleJob({
                         }
                       }}
                     />
+                    {modelArch?.name === 'sdxl' && (
+                      <p
+                        className={`pt-1 text-xs flex items-start gap-1.5 ${
+                          jobConfig.config.process[0].train.cache_text_embeddings ? 'text-red-400' : 'text-yellow-500'
+                        }`}
+                      >
+                        <Info className="w-3.5 h-3.5 mt-px shrink-0" />
+                        <span>
+                          {
+                            'SDXL does not support Cache Text Embeddings: sampling fails with a FakeTextEncoder error. Leave it disabled.'
+                          }
+                        </span>
+                      </p>
+                    )}
                   </FormGroup>
                 )}
               </div>

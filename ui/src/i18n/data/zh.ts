@@ -593,6 +593,10 @@ const zh: Dict = {
       '会加载 int8 文本编码器，其他任何 transformer qtype 都会量化 bf16 文件。该 Transformer 在自身的 6 步 sigma 网格上为每个采样步提供一个输出头，因此请保持采样步数为 6、引导强度为 1。训练只会抽取这六个采样时间步，并分别通过各自的头，因此时间步类型设置不会生效。它针对 4 MP 到 20 MP 的输出训练（2048×2048 至 4096×4096、5472×3072……），分辨率更低时瑕疵更明显。该模型经过步数与引导蒸馏，因此训练时默认以 MiniMax-H3-Image 训练适配器（',
     ') as a live assistant LoRA by default; the sampler turns it off for previews. Audio and video are not supported.':
       '）作为实时 assistant LoRA 运行；采样器会在预览时将其关闭。不支持音频和视频。',
+    // SDXL text encoder optimization warning (SimpleJob.tsx). SDXL sampling reads
+    // text_encoder_2.config, which the unloaded FakeTextEncoder stub does not have.
+    'SDXL does not support Cache Text Embeddings: sampling fails with a FakeTextEncoder error. Leave it disabled.':
+      'SDXL 暂不支持缓存文本嵌入：开启后采样会报 FakeTextEncoder 错误，请保持关闭。',
   },
   templates: {
     // --- dynamic slots: "#" (quoted phrase) / "#" (number), backfilled into {0},{1}.. ---
